@@ -1,0 +1,367 @@
+# 医保差异归因规则配置
+# 用于将检测到的差异自动归因到具体原因类别，辅助生成申诉材料
+#
+# 变量占位符说明：
+#   {itemCode}       - 项目编码
+#   {itemName}       - 项目名称
+#   {hisAmount}      - HIS结算金额
+#   {recognizedAmount} - 医保认定金额
+#   {diffAmount}     - 差异金额
+#   {patientId}      - 病历号
+#   {department}     - 科室
+#   {insuranceCategory} - 医保分类
+#   {rejectionCode}  - 扣除原因代码
+#
+# 地区适配说明：
+#   不同省市医保局的扣除原因代码体系可能略有差异，
+#   建议根据当地医保局实际使用的代码体系调整 typicalIndicators 中的 rejectionCode 范围。
+
+# 归因类别列表
+attributionCategories:
+
+  # ============================================================
+  # 类别1：药品编码对照缺失
+  # ============================================================
+  - id: DRUG_CODE_MAPPING_MISSING
+    name: 药品编码对照缺失
+    description: |
+      HIS系统中使用的药品编码与医保平台目录未完成对照匹配，
+      导致医保系统无法识别该药品，从而全额扣除或按自费处理。
+    # 原因说明模板 - 用于生成申诉材料中的原因描述
+    reasonTemplate: |
+      药品「{itemName}」（编码：{itemCode}）在HIS结算金额为{hisAmount}元，
+      医保系统返回认定金额为{recognizedAmount}元，差异{diffAmount}元。
+      经核实，该药品已按规定完成当地医保药品目录对照，
+      本次结算差异可能系医保平台目录更新滞后或对照关系未及时同步所致。
+      恳请医保局核实并补录该药品的对照关系。
+    # 典型指标 - 用于精确匹配归因
+    typicalIndicators:
+      # 扣除原因代码范围（部分地区医保局使用）
+      rejectionCodes:
+        - "001"   # 药品编码不存在
+        - "002"   # 药品未对照
+        - "003"   # 目录内无可支付规格
+        - "P001"  # 药品问题
+        - "P002"  # 药品对照问题
+      # 金额差异特征
+      amountPatterns:
+        # 特征：HIS有金额，但医保认定为0（全额扣除）
+        - recognizedAmountIsZero: true
+          diffAmountEqualsHisAmount: true
+          insuranceCategoryContains: ["药品", "西药", "中成药", "中药饮片"]
+      # 项目名称特征
+      itemNamePatterns:
+        - contains: ["注射", "片", "胶囊", "颗粒", "口服液"]
+          insuranceCategoryIn: ["药品", "西药", "中成药", "中药饮片"]
+    # 建议申诉角度
+    suggestedAppealAngle: |
+      重点说明该药品已取得合法注册批件，已完成当地医保目录对照，
+      提供了药品说明书、药品注册批件、当地医保目录截图等证明材料。
+      建议同时联系信息科确认该药品在医保平台的对照状态。
+
+  # ============================================================
+  # 类别2：诊疗项目对照缺失
+  # ============================================================
+  - id: PROCEDURE_CODE_MAPPING_MISSING
+    name: 诊疗项目对照缺失
+    description: |
+      HIS系统中的诊疗项目（检查、检验、手术、操作等）编码
+      与医保平台服务项目目录未完成对照，导致医保无法结算该费用。
+    reasonTemplate: |
+      诊疗项目「{itemName}」（编码：{itemCode}）在HIS结算金额为{hisAmount}元，
+      医保认定金额为{recognizedAmount}元，差异{diffAmount}元。
+      该项目为医院常规开展的诊疗服务，已按规定完成医保服务项目目录对照。
+      此次结算差异可能因医保平台目录更新或对照关系同步延迟所致。
+    typicalIndicators:
+      rejectionCodes:
+        - "101"   # 诊疗项目编码不存在
+        - "102"   # 诊疗项目未对照
+        - "103"   # 服务项目等级不符
+        - "T001"  # 诊疗项目问题
+        - "T002"  # 对照问题
+      amountPatterns:
+        - recognizedAmountIsZero: true
+          diffAmountEqualsHisAmount: true
+          insuranceCategoryContains: ["诊疗", "检查", "检验", "手术", "操作", "治疗"]
+      itemNamePatterns:
+        - contains: ["检查", "检验", "手术", "治疗", "操作", "麻醉", "护理"]
+          insuranceCategoryIn: ["诊疗", "检查", "检验"]
+    suggestedAppealAngle: |
+      提供该诊疗项目的收费标准批文、服务项目目录截图、
+      医院信息系统项目维护记录等材料。
+      说明该项目属于当地医保服务项目目录范围。
+
+  # ============================================================
+  # 类别3：限适应症用药
+  # ============================================================
+  - id: DRUG_INDICATION_LIMITED
+    name: 限适应症用药
+    description: |
+      某些医保目录内药品有医保支付限制条件（如二线用药、
+      特定疾病使用、限制级别等），实际临床使用不符合支付条件时被扣除。
+    reasonTemplate: |
+      药品「{itemName}」（编码：{itemCode}）HIS结算金额{hisAmount}元，
+      医保认定{recognizedAmount}元，扣除{ diffAmount }元。
+      经核对，本次用药因不符合药品医保支付适应症限制条件
+      （如：限二级及以上医疗机构使用、限特定疾病、限二线用药等），
+      被医保审核系统予以扣除。
+    typicalIndicators:
+      rejectionCodes:
+        - "201"   # 超出药品适应症范围
+        - "202"   # 限定就医机构级别
+        - "203"   # 限特定疾病使用
+        - "204"   # 限二线用药
+        - "205"   # 用药疗程超限
+        - "P003"  # 适应症限制
+      amountPatterns:
+        - deductedAmountGreaterThanZero: true
+          recognizedAmountLessThanHisAmount: true
+          ratioOfDeductedToHisAmount: [0.3, 1.0]  # 扣除比例在30%-100%之间
+      itemNamePatterns:
+        - contains: ["注射", "靶向", "免疫", "生物制剂"]
+    suggestedAppealAngle: |
+      若临床确需使用，应提供该患者符合用药条件的证明材料
+      （如诊断证明、相关检查结果、既往用药记录等），
+      说明用药合理性。必要时由临床科室主任签字确认。
+      如属医院管理疏漏，应完善事前审核流程。
+
+  # ============================================================
+  # 类别4：结算层级差异
+  # ============================================================
+  - id: BILLING_LEVEL_MISMATCH
+    name: 结算层级差异
+    description: |
+      HIS计费时使用的项目等级（如医疗服务项目等级、药品规格等）
+      与医保目录要求的等级不一致，导致部分费用被扣除。
+    reasonTemplate: |
+      项目「{itemName}」（编码：{itemCode}）HIS结算金额{hisAmount}元，
+      医保认定金额{recognizedAmount}元，差异{ diffAmount }元。
+      经分析，本次结算差异可能系HIS计费项目等级与医保目录要求不一致所致。
+      医院将尽快核实项目等级配置，如有错误立即修正。
+    typicalIndicators:
+      rejectionCodes:
+        - "301"   # 项目等级不符
+        - "302"   # 超出支付标准
+        - "303"   # 规格不符
+        - "B001"  # 计费等级问题
+        - "B002"  # 标准差异
+      amountPatterns:
+        - diffAmountGreaterThanZero: true
+          diffAmountLessThanHisAmount: true
+          ratioOfDiffToHisAmount: [0.1, 0.5]  # 差异比例在10%-50%之间
+      itemNamePatterns:
+        - contains: ["床位", "护理", "诊查", "手术", "麻醉"]
+    suggestedAppealAngle: |
+      核实HIS系统该项目等级配置是否与当地医保服务项目目录一致。
+      如属系统配置错误，修正后提交情况说明；如属目录差异，反馈至医保经办机构。
+
+  # ============================================================
+  # 类别5：床位费结算天数差异
+  # ============================================================
+  - id: BED_DAYS_MISMATCH
+    name: 床位费结算天数差异
+    description: |
+      住院床位费计费天数与医保认定的实际住院天数不一致，
+      常见于计费系统自动计费但实际住院天数有调整（如提前出院、转科等）的情况。
+    reasonTemplate: |
+      患者「{patientId}」住院科室「{department}」的床位费项目「{itemName}」
+      （编码：{itemCode}），HIS结算金额{hisAmount}元，医保认定金额{recognizedAmount}元，
+      差异{diffAmount}元，计费天数与认定天数存在差异。
+      可能原因包括：患者提前出院、临时转科、医保系统住院天数计算规则不同等。
+    typicalIndicators:
+      rejectionCodes:
+        - "501"   # 住院天数不符
+        - "502"   # 床位费计费天数超限
+        - "503"   # 跨计费周期结算差异
+        - "B101"  # 床位费天数问题
+        - "B102"  # 住院天数差异
+      amountPatterns:
+        - diffAmountGreaterThanZero: true
+          diffAmountLessThanHisAmount: true
+          itemNameContains: "床位"
+      itemNamePatterns:
+        - contains: ["床位", "病房", "住院"]
+          insuranceCategoryIn: ["床位费", "病房费用"]
+    suggestedAppealAngle: |
+      核查患者实际住院天数与出院小结是否一致，
+      调取科室护理记录和入出院记录核实住院天数。
+      如属系统计费与实际不符，提供患者出院小结和住院天数证明。
+
+  # ============================================================
+  # 类别7：材料编码对照缺失
+  # ============================================================
+  - id: MATERIAL_CODE_MAPPING_MISSING
+    name: 材料编码对照缺失
+    description: |
+      医用耗材（高值耗材、低值耗材、检验试剂等）的编码
+      与医保耗材目录未完成对照，导致医保无法识别该材料并结算。
+    reasonTemplate: |
+      医用耗材「{itemName}」（编码：{itemCode}）在HIS结算金额为{hisAmount}元，
+      医保系统返回认定金额为{recognizedAmount}元，差异{diffAmount}元。
+      经核实，该耗材已按规定完成当地医保耗材目录对照，
+      本次结算差异可能系医保平台耗材目录更新滞后或对照关系未及时同步所致。
+      恳请医保局核实并补录该耗材的对照关系。
+    typicalIndicators:
+      rejectionCodes:
+        - "601"   # 材料编码不存在
+        - "602"   # 材料未对照
+        - "603"   # 超出耗材支付范围
+        - "M001"  # 耗材问题
+        - "M002"  # 材料对照问题
+        - "M003"  # 高值耗材未备案
+      amountPatterns:
+        - recognizedAmountIsZero: true
+          diffAmountEqualsHisAmount: true
+          insuranceCategoryContains: ["材料", "耗材", "器械", "试剂"]
+      itemNamePatterns:
+        - contains: ["导丝", "导管", "支架", "球囊", "缝线", "敷料", "针", "管", "盒", "套装", "试剂"]
+          insuranceCategoryIn: ["耗材", "材料", "器械"]
+    suggestedAppealAngle: |
+      提供该耗材的注册证、产品说明书、当地医保耗材目录截图、
+      医院耗材采购入库记录等证明材料。
+      说明该耗材属于医保可支付范围，已完成正规采购和入库流程。
+      建议同时联系信息科确认该耗材在医保平台的对照状态。
+
+  # ============================================================
+  # 类别8：诊断与计费项目不符
+  # ============================================================
+  - id: DIAGNOSIS_BILLING_MISMATCH
+    name: 诊断与计费项目不符
+    description: |
+      计费项目与患者实际诊断不相符，或特定诊疗项目不符合
+      该诊断的医保支付条件，常见于中医适宜技术、特殊治疗项目等。
+    reasonTemplate: |
+      患者「{patientId}」住院科室「{department}」，诊断与计费项目「{itemName}」
+      （编码：{itemCode}）HIS结算金额{hisAmount}元，医保认定金额{recognizedAmount}元，
+      差异{diffAmount}元。经核查，该计费项目与患者主要诊断或当前治疗方案不符，
+      可能系医护人员在计费时选择项目与实际执行不符所致。
+    typicalIndicators:
+      rejectionCodes:
+        - "701"   # 诊断与计费不符
+        - "702"   # 项目不符合支付条件
+        - "703"   # 中医适宜技术滥用
+        - "D001"  # 诊断问题
+        - "D002"  # 计费与诊断不匹配
+        - "D003"  # 限制支付条件不符
+      amountPatterns:
+        - deductedAmountGreaterThanZero: true
+          recognizedAmountLessThanHisAmount: true
+      itemNamePatterns:
+        - contains: ["中医", "针刺", "艾灸", "推拿", "拔罐", "刮痧", "理疗", "康复"]
+          insuranceCategoryIn: ["中医", "康复", "治疗"]
+    suggestedAppealAngle: |
+      调取患者病历和医嘱记录，核实该诊疗项目是否确实执行。
+      如确已执行，提供执行记录（医嘱单、护理记录、执行签字单等）证明合理性。
+      如属计费错误，联系科室纠正并完善内部计费审核流程。
+
+  # ============================================================
+  # 类别9：重复计费
+  # ============================================================
+  - id: DUPLICATE_BILLING
+    name: 重复计费
+    description: |
+      同一诊疗项目在同一次住院期间被多次计费，
+      或已包含在某个套餐/打包项目中的费用被单独计费。
+    reasonTemplate: |
+      项目「{itemName}」（编码：{itemCode}）在HIS结算中存在重复计费：
+      HIS结算金额{hisAmount}元，医保认定金额{recognizedAmount}元，
+      差异{diffAmount}元。经核查，该项目在同一计费周期内被重复计费，
+      或该项目已包含在综合性打包项目中被重复收取。
+    typicalIndicators:
+      rejectionCodes:
+        - "801"   # 重复计费
+        - "802"   # 打包项目重复计费
+        - "803"   # 分解计费
+        - "R001"  # 重复计费
+        - "R002"  # 过度计费
+      amountPatterns:
+        - diffAmountGreaterThanZero: true
+          recognizedAmountIsZero: true
+      itemNamePatterns:
+        - contains: ["手术", "麻醉", "检查", "检验", "换药", "注射", "输液"]
+    suggestedAppealAngle: |
+      调取该患者费用明细清单和医嘱记录，核实计费时间点。
+      如确属重复计费，提供原始计费明细并申请退费处理。
+      如属打包项目包含关系，提供打包项目收费明细说明。
+
+  # ============================================================
+  # 类别10：婴幼儿费用标准差异
+  # ============================================================
+  - id: INFANT_PRICING_MISMATCH
+    name: 婴幼儿费用标准差异
+    description: |
+      婴幼儿（尤其6岁以下）部分诊疗项目、药品的医保支付标准
+      与成人不同，或有特殊的计费豁免政策，实际计费时未按儿童标准执行。
+    reasonTemplate: |
+      患者「{patientId}」（住院科室：{department}）的项目「{itemName}」
+      （编码：{itemCode}）HIS结算金额{hisAmount}元，医保认定金额{recognizedAmount}元，
+      差异{diffAmount}元。该患者为婴幼儿，部分诊疗项目和药品
+      在医保支付时有儿童特殊标准，与成人计费标准存在差异。
+    typicalIndicators:
+      rejectionCodes:
+        - "901"   # 儿童收费标准不符
+        - "902"   # 婴幼儿项目计费错误
+        - "903"   # 年龄相关支付限制
+        - "C001"  # 儿童计费问题
+        - "C002"  # 年龄标准差异
+      amountPatterns:
+        - diffAmountGreaterThanZero: true
+          diffAmountLessThanHisAmount: true
+          ratioOfDiffToHisAmount: [0.2, 0.5]
+      itemNamePatterns:
+        - contains: ["检查", "检验", "药品", "注射", "输液", "雾化"]
+    suggestedAppealAngle: |
+      核实患者出生日期和实际年龄，确认是否适用儿童特殊支付标准。
+      提供患儿出生证明或户口本复印件（如病历中已有年龄信息可引用）。
+      说明该费用项目在儿童医保支付中的标准依据。
+
+  # ============================================================
+  # 类别11：其他类型差异（兜底类别）
+  # ============================================================
+  - id: OTHER_MISC
+    name: 其他差异
+    description: |
+      上述十类无法涵盖的差异类型，包括但不限于：
+      - 数量差异（计费数量与认定数量不一致）
+      - 数据传输错误
+      - 政策调整导致的结算差异
+      - 其他客观原因导致的结算差异
+    reasonTemplate: |
+      项目「{itemName}」（编码：{itemCode}）HIS结算金额{hisAmount}元，
+      医保认定金额{recognizedAmount}元，差异{diffAmount}元。
+      经初步核实，此差异可能原因待查，
+      已要求相关科室及信息部门进一步核实具体情况，
+      待查明原因后将提供详细说明。
+    typicalIndicators:
+      rejectionCodes:
+        - "401"   # 数量差异
+        - "402"   # 重复计费
+        - "403"   # 数据传输错误
+        - "404"   # 政策调整
+        - "499"   # 其他
+        - "O001"  # 其他问题
+      amountPatterns:
+        - diffAmountGreaterThanZero: true
+    suggestedAppealAngle: |
+      先要求相关科室（住院科室、信息科、医保办）共同核查差异原因，
+      明确责任归属后，再按实际原因准备申诉材料。
+      如属医院过错，完善内部质控；如属系统或政策原因，提供相应证明。
+
+# 规则匹配优先级配置
+# 匹配时按优先级顺序依次尝试，命中即归因
+matchPriority:
+  # 1. 精确匹配：按扣除原因代码精确匹配（最优先）
+  - type: exact_rejection_code
+    description: 精确匹配扣除原因代码
+
+  # 2. 项目名称+医保分类特征匹配
+  - type: item_name_pattern
+    description: 按项目名称特征和医保分类匹配
+
+  # 3. 金额差异模式匹配
+  - type: amount_pattern
+    description: 按金额差异特征匹配
+
+  # 4. 兜底：无法归类时标记为OTHER_MISC
+  - type: fallback
+    description: 无法匹配时使用OTHER_MISC类别

@@ -1,0 +1,10 @@
+attributionCategories:
+  - id: TEST
+    name: 测试类别
+    description: 测试
+    reasonTemplate: "测试模板 {itemCode}"
+    typicalIndicators:
+      rejectionCodes:
+        - "INVALID[YAML"
+    suggestedAppealAngle: 测试
+invalid yaml here: missing colon
